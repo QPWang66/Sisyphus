@@ -1,72 +1,97 @@
 # Sisyphus
 
-[中文说明](README.zh-CN.md)
+A tiny desktop companion who pushes a boulder uphill as you type.
 
-A desktop companion who pushes a boulder, forever.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/sisyphus.gif">
+  <img src="assets/sisyphus-paper.gif" width="440" alt="Sisyphus holds the boulder just below the summit, watches it roll away and walks back down.">
+</picture>
 
-The harder you type, the harder he pushes. The boulder never reaches the top.
-Your measurable output: **zero**. (After Albert Camus.)
+You can drag the boulder **99%** of the way up. The last 1% belongs to Camus.
 
-He lives in a corner of your desktop — a small glowing ink-brush figure on a
-rugged slope, drawn in calligraphic strokes. Seasons pass, one per lap.
-Nothing accumulates. Nothing is unlocked. That is the point.
+[Download](https://github.com/QPWang66/Sisyphus/releases/latest) · [Development](#development) · [中文](README.zh-CN.md)
+
+## A day at work
+
+Type in any app and he picks up the pace. Keep typing near the summit and he
+holds his ground, slipping a little every few seconds. Take a break and the
+boulder rolls back down. He watches it go, walks down and starts again.
+
+Each lap brings a new season. Hover over him after a long day and you'll
+find two numbers. Only the keystroke count has changed.
+
+| Action | What happens |
+| --- | --- |
+| Click him | He wipes his brow. Gravity takes over. |
+| Drag the boulder uphill | His arm stretches to keep up. |
+| Catch it on the way down | He plants his feet and reaches after it until you let go. |
+| Leave the pointer in his path | He stops and waits for you to move. |
+| Drag the background | Move the window. |
+| Right-click or press <kbd>Esc</kbd> with the window focused | Quit. |
+
+<details>
+<summary>How to meet the other Sisyphus</summary>
+
+Click the slope away from the figure and boulder to focus the window, then move
+the pointer aside. These keys let you preview events and change the ink or stone.
+
+| Key | Effect |
+| --- | --- |
+| 1 | Another Sisyphus appears on the distant ridge. |
+| 2 | A meteor passes overhead. |
+| 3 | A bird lands on the boulder. |
+| 4 | He rests against the boulder once he's back at the base. Release any drag first. |
+| 5 | Press early in the climb to make him stumble. |
+| 6 | Press during the climb, then stop typing near the summit. He holds on for eight extra seconds. |
+| 7 | Switch between dark ink (macOS default) and warm white (Windows default). |
+| 8 | Switch between the regular and heavy boulder. Its size carries over to the next lap. |
+
+</details>
 
 ## Install
 
-Grab the latest build from [Releases](../../releases) — `Sisyphus-macos-arm64.zip`
-(Apple Silicon) or `Sisyphus-windows-x64.exe` — or run from source:
+Get the [latest release](https://github.com/QPWang66/Sisyphus/releases/latest). The demo above follows `main`, which may be ahead of the release.
+
+| Platform | File |
+| --- | --- |
+| macOS · Apple Silicon | `Sisyphus-macos-arm64.zip` |
+| Windows · x64 | `Sisyphus-windows-x64.exe` |
+
+On macOS, unzip the app and open it. The build is unnotarized. If macOS blocks it,
+review the alert in **System Settings → Privacy & Security**. On Windows, SmartScreen
+may flag the executable. Verify the download source before proceeding.
+
+**Typing and privacy.** The macOS source reads changes in the system key-down
+counter. Windows uses a keyboard listener. The app keeps recent timing in memory
+and saves only the date and daily count to `~/.sisyphus_stats.json`. It never
+saves which keys you pressed. To check the input, type in another app and hover
+over the figure. Older macOS builds may need Input Monitoring and a restart.
+
+## Development
+
+Use Python 3.12, the version used in CI. From the repository root, create a
+virtual environment with `python -m venv .venv`. Activate it with
+`source .venv/bin/activate` on macOS or `.venv\Scripts\Activate.ps1` in PowerShell.
 
 ```sh
-pip install pillow pynput
-python3 -m sisyphus
+python -m pip install -r requirements.txt
+python -m sisyphus --check
+python -m sisyphus
 ```
 
-**Opening on macOS** (the build is not notarized): double-click once and let it
-be blocked, then System Settings → Privacy & Security → **Open Anyway**.
-Or clear the quarantine flag in Terminal: `xattr -cr ~/Downloads/Sisyphus.app`.
+The [headless checks](sisyphus/check.py) exercise the full cycle, input counts,
+drag and release, rare events, and rendering at 1× and 2×. To check the desktop
+integration, type in another window, catch a rolling boulder and let go. Watch
+the figure return to the same stone.
 
-**Windows** may show a SmartScreen warning: More info → Run anyway.
+| Code | Responsibility |
+| --- | --- |
+| [inputs.py](sisyphus/inputs.py) | Convert typing rhythm into effort and track the daily count. |
+| [sim.py](sisyphus/sim.py) | Advance the state machine without a window. |
+| [geometry.py](sisyphus/geometry.py) · [render.py](sisyphus/render.py) | Place the figure on the slope and draw each frame with Pillow. |
+| [macOS](sisyphus/app_mac.py) · [Windows](sisyphus/app_win.py) | Handle input and display the transparent AppKit or Tk window. |
 
-macOS: for the typing-driven push, grant **Input Monitoring** to the app
-(System Settings → Privacy & Security → Input Monitoring), then restart it.
-Only a daily keystroke *count* is kept (`~/.sisyphus_stats.json`) — never
-which keys.
+[CI](.github/workflows/check.yml) runs on pushes to main and pull requests.
+[Release builds](.github/workflows/release.yml) use PyInstaller on version tags.
 
-## Interactions
-
-- **Type anywhere** — he pushes harder. Stop, and he slows to a weary crawl.
-- **Hold the boulder and drag it uphill** — you can help him. Up to 99%.
-  Let go. You know what happens.
-- **Click him** — he stops, straightens up, and rests a moment.
-- **Hover near him** — today's numbers: `N keys today · boulder displacement: 0 m`.
-- **Drag elsewhere** moves the window. **Right-click** or **Esc** quits.
-
-- **Park your cursor in his path** — he stops and waits, without a word.
-- **Type steadily or frantically** — his gait knows the difference.
-
-Some laps carry a seasonal touch — sprouts, fireflies, a falling leaf, sparse
-snow. Some days the boulder is simply bigger. Rarely, he slips. Rarely, a bird
-lands on the boulder, or a meteor crosses the night, or another Sisyphus passes
-on a distant ridge. Very rarely, the boulder almost makes it. In the small
-hours he sometimes sits down beside it for a while before starting again.
-
-**Preview keys** (click the window first): `1` companion · `2` meteor ·
-`3` bird · `4` sit · `5` slip · `6` near-success · `8` a heavy boulder.
-
-## Check
-
-```sh
-python3 -m sisyphus --check
-```
-
-## Structure
-
-```
-sisyphus/
-  geometry.py   # the slope, the summit, vectors, splines
-  sim.py        # the state machine (headless)
-  render.py     # PIL brush rendering: core + blurred glow
-  inputs.py     # keyboard listener + daily count
-  app.py        # tk window and event wiring
-  check.py      # self-checks
-```
+*Inspired by Albert Camus’ The Myth of Sisyphus.*
