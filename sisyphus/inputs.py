@@ -39,8 +39,8 @@ class Typing:
             total = self._counter()
             n = max(0, total - self._last)
             self._last = total
-            if n:
-                self._times.extend([time.monotonic()] * min(n, self._times.maxlen))
+            if n:                     # a frame's keys share one beat: no 0-length gaps
+                self._times.append(time.monotonic())
             times = list(self._times)
         else:
             with self._lock:

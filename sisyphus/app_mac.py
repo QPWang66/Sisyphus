@@ -16,7 +16,7 @@ from AppKit import (NSApplication, NSApplicationActivationPolicyAccessory,
                     NSTrackingArea, NSTrackingMouseMoved, NSView, NSWindow,
                     NSWindowCollectionBehaviorCanJoinAllSpaces,
                     NSWindowStyleMaskBorderless, NSZeroRect)
-from Foundation import NSData, NSObject
+from Foundation import NSData
 from Quartz import (CGEventSourceCounterForEventType, kCGEventKeyDown,
                     kCGEventSourceStateCombinedSessionState)
 

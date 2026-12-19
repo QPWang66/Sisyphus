@@ -5,7 +5,10 @@ import random
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import mock
 
+from . import inputs
 from .geometry import A, DIR, H, M, NRM, R, W, terrain
 from .inputs import Stats, Typing
 from .render import render
@@ -32,6 +35,15 @@ def check():
     assert typing.update(dt)[1] == 0
     total = 0
     assert typing.update(dt)[1] == 0, "counter reset must not subtract keys"
+    # Several keys in one frame are one beat, not a burst of zero-length gaps.
+    clock = [0.0]
+    with mock.patch.object(inputs.time, "monotonic", lambda: clock[0]):
+        steady = Typing(counter=lambda: total)
+        for _ in range(60):
+            clock[0] += dt
+            total += 2
+            *_, chaos = steady.update(dt)
+    assert chaos < 0.05, f"steady typing read as frantic ({chaos:.2f})"
     sim = Sim()
     sim.tease = sim.will_slip = False
     sim.meteor_at = sim.companion_at = None
@@ -285,6 +297,7 @@ def check():
     sim.bird = {"ph": "perch", "t": 1.0}
     sim.sit, sim.chaos, sim.rock = 0.6, 0.8, 1.4
     sim.cursor, sim.blocked = (200, 150), 0.7
+    stats = SimpleNamespace(keys=1234)          # render only reads the count
     t0 = time.perf_counter()
     frames = 0
     for season in range(4):
