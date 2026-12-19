@@ -58,8 +58,9 @@ Get the [latest release](https://github.com/QPWang66/Sisyphus/releases/latest). 
 | Windows · x64 | `Sisyphus-windows-x64.exe` |
 
 On macOS, unzip the app and open it. The build is unnotarized. If macOS blocks it,
-review the alert in **System Settings → Privacy & Security**. On Windows, SmartScreen
-may flag the executable. Verify the download source before proceeding.
+open **System Settings → Privacy & Security** and click **Open Anyway** below the
+alert. On Windows, SmartScreen may flag the executable. Verify the download source
+before proceeding.
 
 **Typing and privacy.** The macOS source reads changes in the system key-down
 counter. Windows uses a keyboard listener. The app keeps recent timing in memory

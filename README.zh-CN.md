@@ -54,7 +54,7 @@
 | macOS · Apple Silicon | `Sisyphus-macos-arm64.zip` |
 | Windows · x64 | `Sisyphus-windows-x64.exe` |
 
-macOS 版解压后打开。应用未经公证，若被拦截，可在**系统设置 → 隐私与安全性**查看提示。Windows 可能弹出 SmartScreen 提醒。请先确认下载来源。
+macOS 版解压后打开。应用未经公证，若被拦截，打开**系统设置 → 隐私与安全性**，在提示下方点**仍要打开**。Windows 可能弹出 SmartScreen 提醒。请先确认下载来源。
 
 **打字与隐私**　当前 macOS 源码读取系统按键计数的增量，Windows 使用键盘监听器。近期的击键时间只留在内存里，`~/.sisyphus_stats.json` 只保存日期和当天的击键总数，不保存按键内容。可以在其他应用里打几个字，再把鼠标移到小人身边，看计数有没有增加。旧版 macOS 应用可能需要开启输入监控后重启。
 
