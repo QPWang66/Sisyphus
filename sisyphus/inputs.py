@@ -11,10 +11,15 @@ class Typing:
     """drive ∈ [0,1]: 0 = idle crawl, 1 = hammering the keyboard.
     chaos ∈ [0,1]: 0 = steady rhythm, 1 = frantic bursts."""
 
-    def __init__(self):
+    def __init__(self, counter=None):
         self._n, self._lock, self._rate = 0, threading.Lock(), 0.0
         self._times = deque(maxlen=12)
         self._chaos = 0.0
+        self._counter = counter
+        if counter is not None:
+            self._last = counter()
+            self.ok = True
+            return
         self.ok = False
         try:
             from pynput import keyboard
@@ -30,9 +35,17 @@ class Typing:
 
     def update(self, dt):
         """Returns (drive, keys_this_frame, chaos)."""
-        with self._lock:
-            n, self._n = self._n, 0
+        if self._counter is not None:
+            total = self._counter()
+            n = max(0, total - self._last)
+            self._last = total
+            if n:
+                self._times.extend([time.monotonic()] * min(n, self._times.maxlen))
             times = list(self._times)
+        else:
+            with self._lock:
+                n, self._n = self._n, 0
+                times = list(self._times)
         self._rate = self._rate * math.exp(-dt / 0.45) + n  # short memory, snappy
         target = 0.0
         if len(times) >= 6 and time.monotonic() - times[-1] < 2.0:
@@ -52,6 +65,7 @@ class Stats:
     PATH = Path.home() / ".sisyphus_stats.json"
 
     def __init__(self):
+        self._dirty = False
         self.date, self.keys = time.strftime("%Y-%m-%d"), 0
         try:
             d = json.loads(self.PATH.read_text())
@@ -64,10 +78,16 @@ class Stats:
         today = time.strftime("%Y-%m-%d")
         if today != self.date:
             self.date, self.keys = today, 0     # a new day, a new zero
-        self.keys += n
+            self._dirty = True
+        if n:
+            self.keys += n
+            self._dirty = True
 
     def save(self):
+        if not self._dirty:
+            return
         try:
             self.PATH.write_text(json.dumps({"date": self.date, "keys": self.keys}))
+            self._dirty = False
         except Exception:
             pass

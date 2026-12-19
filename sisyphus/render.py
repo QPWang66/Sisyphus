@@ -5,11 +5,12 @@ wider ink layer that gets gaussian-blurred into the glow — then composited
 and downscaled. `render(sim, stats)` is a pure function of the sim state.
 """
 import math
+from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from .geometry import (A, BASE, BUMPS, DL, DIR, FAR1, FAR2, H, LV, M, NRM, R,
-                       SUMMIT, W, catmull, clamp, lerp, terrain)
+                       SUMMIT, W, catmull, clamp, ease, lerp, terrain)
 
 SS = 2                       # supersample factor
 
@@ -28,46 +29,38 @@ SEASONS = tuple(_mute(c) for c in
                  (172, 196, 212)))  # winter — pale ice
 INK = list(SEASONS[1])       # current ink, eased toward the season each frame
 WHITE = (255, 243, 216)      # warm white for stroke cores
-DARKINK = (46, 30, 14)       # deep ink for bright wallpapers
-BG_LIGHT = [0.0]             # wallpaper brightness under the window, 0=dark 1=bright
+DARKINK = (30, 35, 38)       # deep ink for bright wallpapers
 
 
-def _ink(alpha):
-    alpha *= lerp(1.0, 0.45, clamp(BG_LIGHT[0], 0, 1))  # less halo on bright bg
-    return (int(INK[0]), int(INK[1]), int(INK[2]), int(255 * clamp(alpha, 0, 1)))
-
-
-def _core(alpha):
-    # glowing warm-white cores on a dark wallpaper; deep calligraphy ink on a
-    # bright one — blended continuously by measured background brightness
-    lite = clamp(BG_LIGHT[0], 0, 1)
-    r, g, b = (round(lerp(lerp(i, w, 0.85), d, lite))
-               for i, w, d in zip(INK, WHITE, DARKINK))
-    return (r, g, b, int(255 * clamp(alpha, 0, 1)))
+def _opacity(alpha):
+    return int(255 * clamp(alpha, 0, 1))
 
 
 class Frame:
-    def __init__(self):
+    def __init__(self, dark_ink):
+        self.dark_ink = dark_ink
+        self.rgb = DARKINK if dark_ink else tuple(round(lerp(i, w, 0.85)) for i, w in zip(INK, WHITE))
         size = (W * SS, H * SS)
         self.core = Image.new("RGBA", size)
-        self.glow = Image.new("RGBA", size)
+        self.glow = Image.new("L", size)
         self.dc = ImageDraw.Draw(self.core)
         self.dg = ImageDraw.Draw(self.glow)
 
+    def stroke(self, alpha):
+        return (*self.rgb, _opacity(alpha * (1.20 if self.dark_ink else 1.0)))
+
     def out(self, dim=1.0, out_scale=1, shade=True, glow=True):
-        base = (self.glow.filter(ImageFilter.GaussianBlur(2.6 * SS)) if glow
-                else Image.new("RGBA", self.core.size))   # color-key wants no soft glow
-        img = Image.alpha_composite(base, self.core)
-        # a soft dark shade under everything: keeps the glow legible on a
-        # bright wallpaper, nearly invisible on a dark one. Skipped under
-        # color-key transparency (Windows), where a dark half-alpha layer can't
-        # be keyed out and turns into an opaque black blob.
+        img = self.core
+        if glow and not self.dark_ink:
+            # Blur opacity alone so transparent black never muddies the seasonal ink.
+            base = Image.new("RGBA", self.core.size, tuple(map(int, INK)))
+            base.putalpha(self.glow.point(lambda v: int(v * 0.64)).filter(ImageFilter.GaussianBlur(1.1 * SS)))
+            img = Image.alpha_composite(base, self.core)
+        # A narrow contrasting edge keeps strokes legible over other windows.
         if shade:
-            a = img.getchannel("A").filter(ImageFilter.GaussianBlur(4.0 * SS))
-            under = Image.new("RGBA", img.size, (16, 11, 6, 255))
-            k = lerp(1.2, 0.55, clamp(BG_LIGHT[0], 0, 1))   # bright bg: the ink
-            under.putalpha(a.point(lambda v: min(235, int(v * k))))  # itself carries
-            # contrast, so the shade eases off; dark bg: shade stays subtle too
+            edge = self.core.getchannel("A").filter(ImageFilter.BoxBlur(SS / 2))
+            under = Image.new("RGBA", img.size, (250, 250, 247) if self.dark_ink else DARKINK)
+            under.putalpha(edge.point(lambda v: min(245, v * 3)))
             img = Image.alpha_composite(under, img)
         if out_scale != SS:                     # HiDPI callers take SS-res as-is
             img = img.resize((W * out_scale, H * out_scale), Image.LANCZOS)
@@ -94,8 +87,8 @@ def brush(f, pts, w, alpha, tip=0.22):
         left.append((p[0] * SS + nx * hw, p[1] * SS + ny * hw))
         right.append((p[0] * SS - nx * hw, p[1] * SS - ny * hw))
     poly = left + right[::-1]
-    f.dg.polygon(poly, fill=_ink(min(1.0, alpha * 0.9)))
-    f.dc.polygon(poly, fill=_core(min(1.0, alpha * 1.15)))
+    f.dg.polygon(poly, fill=_opacity(min(1.0, alpha * 0.9)))
+    f.dc.polygon(poly, fill=f.stroke(min(1.0, alpha * 1.15)))
     # flying white (飞白): as the brush lifts, it splits into a couple of dry hairs
     if n >= 6 and alpha > 0.5:
         p, q = line_pts[-1], line_pts[-4]
@@ -107,7 +100,7 @@ def brush(f, pts, w, alpha, tip=0.22):
                   p[1] + ny * off * w - dy * w * 0.5)
             a1 = (a0[0] + dx * w * 1.5, a0[1] + dy * w * 1.5)
             f.dc.line([(a0[0] * SS, a0[1] * SS), (a1[0] * SS, a1[1] * SS)],
-                      fill=_core(alpha * 0.35), width=max(1, round(SS * 0.55)))
+                      fill=f.stroke(alpha * 0.35), width=max(1, round(SS * 0.55)))
 
 
 def line(f, pts, w, alpha, closed=False, glow=True):
@@ -115,17 +108,17 @@ def line(f, pts, w, alpha, closed=False, glow=True):
     if closed:
         sp.append(sp[0])
     if glow:
-        f.dg.line(sp, fill=_ink(min(1.0, alpha * 0.85)), width=int(w * SS * 1.8),
+        f.dg.line(sp, fill=_opacity(min(1.0, alpha * 0.85)), width=int(w * SS * 1.8),
                   joint="curve")
-    f.dc.line(sp, fill=_core(min(1.0, alpha * 1.15)), width=max(1, int(w * SS)),
+    f.dc.line(sp, fill=f.stroke(min(1.0, alpha * 1.15)), width=max(1, int(w * SS)),
               joint="curve")
 
 
 def dot(f, p, r, alpha):
     x, y = p[0] * SS, p[1] * SS
     rr = r * SS
-    f.dg.ellipse((x - rr * 2, y - rr * 2, x + rr * 2, y + rr * 2), fill=_ink(alpha * 0.4))
-    f.dc.ellipse((x - rr, y - rr, x + rr, y + rr), fill=_core(alpha))
+    f.dg.ellipse((x - rr * 2, y - rr * 2, x + rr * 2, y + rr * 2), fill=_opacity(alpha * 0.4))
+    f.dc.ellipse((x - rr, y - rr, x + rr, y + rr), fill=f.stroke(alpha))
 
 
 def graded_line(f, pts, w0, w1, a0, a1):
@@ -137,31 +130,26 @@ def graded_line(f, pts, w0, w1, a0, a1):
         w, a = lerp(w0, w1, u), lerp(a0, a1, u)
         seg = [(pts[i][0] * SS, pts[i][1] * SS),
                (pts[i + 1][0] * SS, pts[i + 1][1] * SS)]
-        f.dg.line(seg, fill=_ink(a * 0.85), width=int(w * SS * 1.8), joint="curve")
-        f.dc.line(seg, fill=_core(a * 1.15), width=max(1, int(w * SS)), joint="curve")
+        f.dg.line(seg, fill=_opacity(a * 0.85), width=int(w * SS * 1.8), joint="curve")
+        f.dc.line(seg, fill=f.stroke(a * 1.15), width=max(1, int(w * SS)), joint="curve")
         r = max(1, int(w * SS)) / 2                        # round off the joint
         x, y = pts[i + 1][0] * SS, pts[i + 1][1] * SS
-        f.dc.ellipse((x - r, y - r, x + r, y + r), fill=_core(a * 1.15))
+        f.dc.ellipse((x - r, y - r, x + r, y + r), fill=f.stroke(a * 1.15))
 
 
-_FONT = None
-
-
-def _font():
-    global _FONT
-    if _FONT is None:
-        for p in ("/System/Library/Fonts/PingFang.ttc",              # macOS
-                  "/System/Library/Fonts/Hiragino Sans GB.ttc",
-                  "C:/Windows/Fonts/segoeui.ttf",                    # Windows
-                  "C:/Windows/Fonts/arial.ttf"):
-            try:
-                _FONT = ImageFont.truetype(p, 11 * SS)
-                break
-            except OSError:
-                continue
-        else:
-            _FONT = ImageFont.load_default()
-    return _FONT
+@lru_cache(maxsize=2)
+def _font(italic):
+    size = (13 if italic else 18) * SS
+    georgia = "georgiai.ttf" if italic else "georgia.ttf"
+    for path, index in (("/System/Library/Fonts/Supplemental/Iowan Old Style.ttc", 2),
+                        ("/System/Library/Fonts/Supplemental/Charter.ttc", 1),
+                        (f"C:/Windows/Fonts/{georgia}", 0),
+                        ("C:/Windows/Fonts/arial.ttf", 0)):
+        try:
+            return ImageFont.truetype(path, size, index=index if italic else 0)
+        except OSError:
+            continue
+    return ImageFont.load_default()
 
 
 def draw_season(f, sim):
@@ -197,14 +185,13 @@ def draw_season(f, sim):
 
 
 def draw_ground(f, sim):
-    for far, a in ((FAR1, 0.34), (FAR2, 0.26)):               # distant ridges, hazed
-        f.dg.line([(p[0] * SS, p[1] * SS) for p in far],       # glow layer only: they
-                  fill=_ink(a), width=int(1.2 * SS * 1.8), joint="curve")  # blur back
-    pts = [A(BASE, (-30, 12)), A(BASE, (-14, 5))]
+    for far, alpha in ((FAR1, 0.13), (FAR2, 0.10)):
+        line(f, far, 0.8, alpha, glow=False)
+    pts = [A(BASE, M(DIR, -R * 5.1))]
     pts += [terrain(t) for t, _ in BUMPS]
     for d in ((10, 9), (20, 13), (30, 26), (46, 33), (62, 52)):  # jagged far side
         pts.append(A(SUMMIT, d))
-    graded_line(f, pts, 2.6, 0.7, 0.62, 0.16)                 # heavy base → pale summit/far
+    graded_line(f, pts, 2.6, 0.7, 0.62, 0.16)
     if sim.windy and sim.state in ("TOP", "ROLL", "WATCH"):    # wind at the crest
         t = sim.clock
         wp = [A(A(SUMMIT, (-30 + i * 9, -16 - i * 1.5)),
@@ -218,17 +205,15 @@ def draw_meteor(f, ev):
     a, b = (W * 0.12, H * 0.10), (W * 0.82, H * 0.30)
     pos = LV(a, b, p)
     fade = min(1.0, 4 * p, 4 * (1 - p))
-    for i in range(5):                                         # the tail
-        q = LV(a, b, max(0.0, p - 0.03 * (i + 1)))
-        dot(f, q, 1.0 - i * 0.15, 0.5 * fade * (1 - i / 5))
-    dot(f, pos, 1.5, 0.95 * fade)
+    tail = LV(a, b, max(0, p - 0.19))
+    brush(f, [tail, LV(tail, pos, 0.78), pos], 1.5, 0.70 * fade, tip=0.48)
+    dot(f, pos, 2.1, 0.95 * fade)
 
 
 def draw_bird(f, sim):
     """A small bird: lands on the boulder, will not be touched."""
     ph, t = sim.bird["ph"], sim.bird["t"]
-    bc = A(terrain(sim.ball_t), M(NRM, R * sim.rock))
-    perch = A(bc, M(NRM, R * sim.rock * 0.95))
+    perch = A(sim.ball_center, (0, -R * sim.rock - 3))
     if ph == "in":
         p = 1 - (1 - min(1, t / 1.2)) ** 2
         pos, flap = LV(A(perch, (130, -80)), perch, p), math.sin(t * 16) * 0.8
@@ -237,12 +222,16 @@ def draw_bird(f, sim):
     else:
         p = (min(1, t / 1.2)) ** 1.5
         pos, flap = LV(perch, A(perch, (150, -110)), p), math.sin(t * 18) * 0.9
-    s = R * 0.24
-    for sgn in (-1, 1):
-        wing = (pos[0] + sgn * s * 1.5,
-                pos[1] - s * (0.15 + 0.85 * abs(flap)) * (1 if sgn * flap >= 0 else 0.4))
-        line(f, [pos, wing], 1.1, 0.7, glow=False)
-    dot(f, pos, 1.0, 0.65)
+    if ph == "perch":
+        nod = 2 * max(0, math.sin(t * 4)) ** 6
+        brush(f, [A(pos, (-4, -1)), pos, A(pos, (8, -4))], 3.6, 0.86)
+        dot(f, A(pos, (-3, -3 + nod)), 1.9, 0.92)
+        line(f, [A(pos, (-6, -2 + nod)), A(pos, (-3, -3 + nod))], 1, 0.9)
+    else:
+        for sign in (-1, 1):
+            brush(f, [pos, A(pos, (4 * sign, -3)), A(pos, (9 * sign, -8 * flap))],
+                  1.7, 0.85)
+        dot(f, pos, 1.4, 0.85)
 
 
 # the companion walks the far ridge itself — its ascending first stretch, never
@@ -261,9 +250,9 @@ def draw_companion(f, ev, clock):
     dl = math.hypot(*d) or 1
     d = (d[0] / dl, d[1] / dl)
     n = (0.0, -1.0)                                            # up, simply
-    a = 0.42 * min(1.0, 6 * p, 6 * (1 - p))                    # fades in and out
-    s = 3.4                                                    # his scale unit
-    ball = A(A(pos, M(d, s * 2.7)), M(n, s * 1.4))             # his boulder
+    a = 0.65 * min(1.0, 6 * p, 6 * (1 - p))                    # fades in and out
+    s = 4.0                                                    # his scale unit
+    ball = A(A(pos, M(d, s * 3.9)), M(n, s * 1.4))             # his boulder
     th = p * 40
     line(f, [A(ball, (math.cos(th + j * math.tau / 6) * s * 1.4,
                       math.sin(th + j * math.tau / 6) * s * 1.4))
@@ -294,14 +283,11 @@ def boulder_pts(center, theta, scale=1.0):
 
 def draw_boulder(f, sim, center, theta):
     rk = sim.rock
-    for bt, age in sim.trail:                                  # rolling afterimages
-        c = A(terrain(bt), M(NRM, R * rk))
-        line(f, boulder_pts(c, theta + (bt - sim.ball_t) * DL / (R * rk), rk),
-             1.2, 0.16 * (1 - age / 0.5), closed=True, glow=False)
     pts = boulder_pts(center, theta, rk)
-    line(f, pts, R * 0.10 * rk, 0.95, closed=True)             # the rock, angular
-    line(f, [LV(pts[2], center, 0.15), LV(pts[2], center, 0.55)],
-         1.2, 0.30, glow=False)                                # one crack, no more
+    outline = [(x * SS, y * SS) for x, y in pts]
+    f.dg.polygon(outline, fill=0)
+    f.dc.polygon(outline, fill=f.stroke(0.045 if f.dark_ink else 0.09))
+    line(f, pts, R * 0.10 * rk, 0.95, closed=True)
     for pos, age in sim.dust:                                  # impact dust
         x, y, vx, vy = pos
         kk = age * (1 - age * 0.5)
@@ -311,38 +297,57 @@ def draw_boulder(f, sim, center, theta):
 def draw_figure(f, sim, feet, ball_c):
     e, t, fc, fl = sim.effort, sim.clock, sim.face, sim.fallen
     q, ch = sim.sit, sim.chaos
-    up0 = (fc * math.sin(sim.lean), -math.cos(sim.lean))
-    up = LV(up0, M(DIR, -1), fl * 0.85)        # fallen: he lies pointing downhill
-    ul = math.hypot(*up) or 1
-    up = (up[0] / ul, up[1] / ul)
+    tug = ease(sim.tug)
+    move = sim.moving * (1 - fl) * (1 - q)
+    step = math.sin(sim.walk)
+    swing = move * step * fc
+    brace = sim.push * (1 - move)
+    catch = sim.slip_off * DL * sim.push
+    dip = 2.5 * move * step ** 2 + brace * (2 + 2 * math.sin(t * 7)) + catch * 0.5
+    hip = A(feet, (3 * sim.lean * sim.push + 6 * fc * tug, dip - R * 1.2 + 6 * tug))
+    if q:
+        seat = A(terrain(-R * (1.22 + sim.rock) / DL), M(NRM, 2))
+        hip = LV(hip, seat, q)
+        hip = A(hip, M(NRM, 3 * math.sin(math.pi * q)))
+    hip = LV(hip, A(feet, M(DIR, -R * 0.65)), fl)
+    lean = fc * sim.lean - 0.24 * sim.rest
+    up = (math.sin(lean), -math.cos(lean))
     fwd = M(DIR, fc)
-    shrink = 1 - 0.15 * fl                     # lying stretches along the slope,
-    torso_len, head_r = R * 1.05 * shrink, R * 0.40       # it does not crumple
-    leg_len = R * 1.15 * shrink * (1 - 0.06 * abs(math.cos(sim.walk)))
-    trem = M((math.sin(t * 34) * R * 0.02 * e, math.sin(t * 29 + 1.7) * R * 0.02 * e),
-             1 + 1.0 * ch)                                     # frantic typing shows
-    breath = M(up, math.sin(t * 1.1 + sim.ph[0]) * R * 0.03 * (1 + 0.6 * fl))
-    amp = R * 0.055 * (0.35 + 0.65 * e) * (1 + 0.6 * ch)
+    head_r = R * 0.40
+    amp = R * 0.045 * (0.35 + 0.65 * e) * (1 + 0.6 * ch)
+    trem = M((math.sin(t * 34), math.sin(t * 29 + 1.7)), R * 0.02 * e * (1 + ch))
+    breath = math.sin(t * 2.5 + sim.ph[0]) * (1 + q)
+    chest = A(A(hip, M(up, R + breath)), (4 * fc * e - catch * 0.6, 0))
+    chest = LV(A(chest, trem), A(A(hip, M(DIR, -R)), M(NRM, 5)), fl)
+    if q:
+        # The shoulder rests on the downhill edge, even on a heavy day.
+        shoulder = (BASE[0] - 1.54 * R * sim.rock + 1, BASE[1] - 5 + 0.35 * breath)
+        chest = LV(chest, shoulder, q)
+        chest = A(chest, (-11 * math.sin(math.pi * q), 0))
+    head_c = A(chest, (3 * fc * (1 - sim.push), -10))
+    sigh = math.sin(math.pi * sim.st / sim.dur["WATCH"]) if sim.state == "WATCH" else 0
+    head_c = A(head_c, (-3 * sim.push - 5 * sigh, 3 * sigh + 2 * sim.lean * sim.push))
+    head_c = LV(head_c, A(chest, M(DIR, -10)), fl)
+    head_c = LV(head_c, A(chest, (-7, -8 + breath * 0.5)), q)
+    if sim.blocked > 0.02 and sim.cursor:
+        head_c = A(head_c, M(fwd, 4 * sim.blocked))
 
-    hip = A(feet, M(up, leg_len * (1 - 0.35 * fl) * (1 - 0.55 * q)))  # sitting: low
-    chest = A(A(A(hip, M(up, torso_len)), M(fwd, R * (0.18 * e + 0.10 * q))), trem)
-    head_c = A(A(A(A(chest, M(up, head_r * 1.5)), M(fwd, R * 0.18 * e)), breath), trem)
-    head_c = A(head_c, M(up, R * 0.18 * sim.rest))             # poked: he looks up
-    if sim.blocked > 0.02 and sim.cursor:                      # blocked: he regards you
-        dx, dy = sim.cursor[0] - head_c[0], sim.cursor[1] - head_c[1]
-        dl_ = math.hypot(dx, dy) or 1
-        head_c = A(head_c, (dx / dl_ * R * 0.16 * sim.blocked,
-                            dy / dl_ * R * 0.16 * sim.blocked))
-
-    stride, sw = R * 0.55 * (1 - 0.35 * fl) * (1 - 0.4 * q), math.sin(sim.walk)
+    # Plant both feet when he stops, even if a step was halfway through.
+    stride = lerp(0.35 + 0.43 * max(brace, tug), step * 0.65, move)
     legs = []
-    for i, sign in enumerate((1, -1)):
-        s = sw * sign
-        foot = A(A(feet, M(DIR, stride * s + fc * R * 0.35 * q)),
-                 M(NRM, max(0, s) * R * 0.28 * (1 - fl) * (1 - q)))
-        knee = A(A(LV(hip, foot, 0.5), M(fwd, R * (0.14 + 0.12 * e))),
-                 A((math.sin(t * 3.1 + sim.ph[i]) * R * 0.04, 0),
-                   M(NRM, R * 0.35 * q)))                      # sitting: knees up
+    for sign in (1, -1):
+        lift = max(0, sign * math.cos(sim.walk)) * move
+        offset = R * stride * sign
+        foot = terrain(sim.foot_t + offset / DL)
+        foot = A(foot, M(NRM, 7 * lift))
+        foot = LV(foot, A(feet, M(NRM, 5 + 5 * sign)), fl)
+        bend = 3 + 4 * lift + 3 * max(0, sign * fc * stride) + e
+        knee = A(LV(hip, foot, 0.5), (fc * bend * (1 - fl), 0))
+        knee = A(knee, M(NRM, 3 * fl))
+        if q:
+            heel = A(seat, M(DIR, -18 if sign == 1 else -34))
+            foot = LV(foot, heel, q)
+            knee = LV(knee, A(LV(seat, heel, 0.5), M(NRM, 14 if sign == 1 else 2)), q)
         legs.append((knee, foot))
 
     def sway(pts, t0):
@@ -355,8 +360,9 @@ def draw_figure(f, sim, feet, ball_c):
         return out
 
     # one flowing line: head base → bowed back → hip → trailing leg. one stroke.
-    belly = A(LV(hip, chest, 0.5), M(fwd, R * 0.34 * e))
-    body = [A(head_c, M(up, -head_r * 0.9)), chest, belly, hip] + list(legs[0])
+    belly = A(LV(hip, chest, 0.5), M(fwd, -R * 0.17 * e))
+    belly = A(belly, (3 * q, 0))
+    body = [LV(head_c, chest, 0.55), chest, belly, hip] + list(legs[0])
     brush(f, sway(body, t), R * 0.30, 0.92, tip=0.12)
     brush(f, sway([hip] + list(legs[1]), t + 2.2), R * 0.24, 0.80, tip=0.2)
 
@@ -369,13 +375,42 @@ def draw_figure(f, sim, feet, ball_c):
         hpts.append(A(head_c, (math.cos(a) * rr, math.sin(a) * rr * 1.08)))
     line(f, hpts, R * 0.13, 0.95, closed=True)
 
-    # arm — on the boulder while pushing, hanging loose otherwise
-    hand_push = A(A(ball_c, M(DIR, -R * 0.55 * sim.rock)), M(NRM, R * 0.30 * sim.rock))
-    hand_relax = A(A(chest, M(up, -torso_len * 0.45)), M(fwd, R * 0.1))
-    hand = A(LV(hand_relax, hand_push, sim.push * (1 - fl)), trem)
-    elbow = A(A(LV(chest, hand, 0.5), M(up, R * 0.18)),
-              (math.sin(t * 2.6 + sim.ph[3]) * amp, 0))
-    brush(f, sway([chest, elbow, hand], t + 4.1), R * 0.22, 0.80, tip=0.25)
+    # A dropped arm swings on the descent. A raised hand makes each pause legible.
+    hand = A(chest, (fc * (6 - 12 * swing), 18 - 5 * abs(swing)))
+    elbow = A(chest, (-fc * (2 + 5 * swing), 10))
+    if sim.meteor and sim.meteor["paused"]:
+        gesture = LV((3 * fc, 15), (12, -12), min(1, (1 - sim.meteor["p"]) * 6))
+    elif sim.companion and sim.companion["paused"]:
+        gesture = (-15 + 4 * math.sin(t * 9), -16)
+    else:
+        gesture = (3 * fc, 15)                  # hand on hip
+    hand = LV(hand, A(chest, gesture), sim.rest)
+    elbow = LV(elbow, A(chest, (clamp(gesture[0] / 3, -1, 1) * 13, gesture[1] * 0.4 + 4)), sim.rest)
+    hand = LV(hand, A(chest, (17 * fc, -4)), sim.blocked)
+    elbow = LV(elbow, A(chest, (10 * fc, 6)), sim.blocked)
+    hand = LV(hand, A(legs[0][0], (-5, 4)), q)
+    elbow = LV(elbow, A(chest, (-12, 8)), q)
+    if sim.wipe:
+        # Two passes across the brow, then let the arm drop.
+        phase = 1 - sim.wipe
+        weight = min(1, phase * 5, sim.wipe * 4)
+        brow = A(head_c, (-7 * math.cos(phase * math.tau * 2), -5))
+        hand = LV(hand, brow, weight)
+        elbow = LV(elbow, A(chest, (15, -5 + 3 * math.sin(phase * math.tau))), weight)
+        if 0.32 < phase < 0.75:
+            fall = (phase - 0.32) / 0.43
+            dot(f, A(head_c, (-10 - 6 * fall, 13 * fall ** 2)), 1.5, 1 - fall)
+    contact = A(ball_c, M((-0.66, 0.36), R * sim.rock))
+    hand = LV(hand, contact, sim.push)
+    bend = 4 + 0.25 * catch + 0.05 * max(0, math.dist(chest, contact) - 35)
+    elbow = LV(elbow, A(LV(chest, contact, 0.5), (3, bend)), sim.push)
+    if tug:
+        grip = A(ball_c, M(DIR, -0.7 * fc * R * sim.rock))
+        hand = LV(hand, grip, tug)
+        elbow = LV(elbow, A(LV(chest, grip, 0.5), (0, 6 + 12 * (1 - tug))), tug)
+    hand = LV(hand, A(hip, M(DIR, -5)), fl)
+    elbow = LV(elbow, A(chest, M(NRM, 8)), fl)
+    brush(f, sway([chest, elbow, hand], t + 4.1), R * 0.20, 0.85, tip=0.22)
 
 
 def render(sim, stats=None, out_scale=1, shade=True, glow=True):
@@ -383,7 +418,7 @@ def render(sim, stats=None, out_scale=1, shade=True, glow=True):
     tgt = SEASONS[sim.season]
     for i in range(3):
         INK[i] += (tgt[i] - INK[i]) * 0.02      # the season fades in over ~2s
-    f = Frame()
+    f = Frame(sim.dark_ink)
     draw_ground(f, sim)
     if sim.flourish:
         draw_season(f, sim)
@@ -391,18 +426,25 @@ def render(sim, stats=None, out_scale=1, shade=True, glow=True):
         draw_meteor(f, sim.meteor)
     if sim.companion:
         draw_companion(f, sim.companion, sim.clock)
-    feet = A(terrain(sim.fig_t), M(DIR, -R * (0.6 + sim.rock)))
-    ball_c = A(terrain(sim.ball_t), M(NRM, R * sim.rock + sim.hop))
-    if sim.prev_feet:
-        d = math.hypot(feet[0] - sim.prev_feet[0], feet[1] - sim.prev_feet[1])
-        sim.walk += d / (R * 0.9) * math.pi * (1 + 0.35 * sim.chaos)
-    sim.prev_feet = feet
-    draw_boulder(f, sim, ball_c, sim.ball_t * DL / (R * sim.rock))
+    radius = R * sim.rock
+    for bt, age in sim.trail:
+        c = A(terrain(bt), M(NRM, radius))
+        line(f, boulder_pts(c, bt * DL / radius, sim.rock),
+             1.2, 0.16 * (1 - age / 0.5), closed=True, glow=False)
+    # Let the stone pass in front of him, with the fading trail behind.
+    ball_c = sim.ball_center
+    draw_figure(f, sim, sim.feet, ball_c)
+    draw_boulder(f, sim, ball_c, sim.ball_t * DL / radius)
     if sim.bird:
         draw_bird(f, sim)
-    draw_figure(f, sim, feet, ball_c)
     if stats and sim.info > 0.02:                               # today's numbers
-        txt = f"{stats.keys:,} keys today · boulder displacement: 0 m"
-        f.dc.text((int(W * 0.06) * SS, int(H * 0.08) * SS), txt,
-                  font=_font(), fill=_core(0.75 * sim.info))
+        x = 24 * SS
+        for text, italic in ((f"{stats.keys:,}", False), ("keys today   ·   ", True),
+                             ("0 m", False), ("net displacement", True)):
+            font = _font(italic)
+            if italic:
+                x += 6 * SS
+            alpha = 0.88 if italic else 1.0
+            f.dc.text((x, 31 * SS), text, font=font, anchor="ls", fill=f.stroke(alpha * sim.info))
+            x += f.dc.textlength(text, font=font)
     return f.out(sim.dim, out_scale, shade, glow)

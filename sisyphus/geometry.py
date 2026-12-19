@@ -4,7 +4,7 @@ import math
 W, H = 440, 280
 R = 17                       # boulder mean radius, everything scales off it
 
-BASE = (W * 0.13, H * 0.82)  # far enough in that a heavy boulder + glow stays inside
+BASE = (W * 0.21, H * 0.79)  # far enough in that a heavy boulder + glow stays inside
 SUMMIT = (W * 0.80, H * 0.24)
 _dx, _dy = SUMMIT[0] - BASE[0], SUMMIT[1] - BASE[1]
 DL = math.hypot(_dx, _dy)             # base→summit distance
@@ -16,8 +16,8 @@ BUMPS = ((0.00, 0), (0.08, 3), (0.16, -2.5), (0.26, 4), (0.34, -2), (0.45, 5),
          (0.55, -3), (0.66, 3.5), (0.76, -2), (0.88, 3), (1.00, 0))
 FAR1 = ((W * 0.02, H * 0.52), (W * 0.11, H * 0.45), (W * 0.22, H * 0.39),  # a clean climb…
         (W * 0.31, H * 0.44), (W * 0.40, H * 0.36), (W * 0.46, H * 0.42))  # …then it undulates
-FAR2 = ((W * 0.52, H * 0.34), (W * 0.64, H * 0.24), (W * 0.73, H * 0.30),
-        (W * 0.86, H * 0.17), (W * 0.99, H * 0.27))
+FAR2 = ((W * 0.50, H * 0.29), (W * 0.63, H * 0.16), (W * 0.72, H * 0.18),
+        (W * 0.81, H * 0.09), (W * 0.99, H * 0.22))
 
 
 def A(a, b): return (a[0] + b[0], a[1] + b[1])
@@ -30,8 +30,10 @@ def slope(t): return LV(BASE, SUMMIT, t)
 
 
 def terrain(t):
-    """Point on the rugged ground at t ∈ [0,1]."""
-    t = clamp(t, 0.0, 1.0)
+    """The straight run below the base joins the rugged climb at t = 0."""
+    if t < 0:
+        return slope(t)
+    t = min(t, 1.0)
     for (t0, o0), (t1, o1) in zip(BUMPS, BUMPS[1:]):
         if t <= t1:
             return A(slope(t), M(NRM, lerp(o0, o1, (t - t0) / (t1 - t0))))

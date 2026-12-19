@@ -6,7 +6,7 @@ strokes stay and the rest of the window vanishes. Anti-aliased edges blend
 toward the (near-black) key, which reads as the same soft dark shade the
 renderer already puts under everything.
 
-No wallpaper-brightness probe here — BG_LIGHT stays at its dark-mode default.
+Start with light strokes against the near-black color key.
 """
 import math
 import sys
@@ -15,7 +15,7 @@ import tkinter as tk
 
 from PIL import Image, ImageTk
 
-from .geometry import A, H, M, NRM, R, W, project, terrain
+from .geometry import H, W, project
 from .inputs import Stats, Typing
 from .render import SS, render
 from .sim import Sim
@@ -60,6 +60,7 @@ def main():
     c.pack()
 
     sim, stats = Sim(), Stats()
+    sim.dark_ink = False
     key_bg = Image.new("RGBA", (pw, ph), KEY_RGB + (255,))
 
     def flat_frame():
@@ -71,13 +72,10 @@ def main():
 
     press = {"x": 0, "y": 0, "moved": False, "ball": False}
 
-    def near_ball(x, y):
-        bc = A(terrain(sim.ball_t), M(NRM, R))
-        return math.hypot(x - bc[0], y - bc[1]) < R * 1.6
-
     def p_down(e):
-        press.update(x=e.x, y=e.y, moved=False,
-                     ball=near_ball(e.x / scale, e.y / scale))
+        point = (e.x / scale, e.y / scale)
+        press.update(x=e.x, y=e.y, moved=False, ball=sim.near_ball(point),
+                     figure=sim.near_figure(point))
         if press["ball"]:
             sim.start_drag()
 
@@ -93,22 +91,19 @@ def main():
     def p_up(_):
         if press["ball"]:
             sim.end_drag()
-        elif not press["moved"]:
+        elif not press["moved"] and press["figure"]:
             sim.poke()
 
     def hover(e):
         lx, ly = e.x / scale, e.y / scale
         sim.cursor = (lx, ly)                   # he notices where you stand
-        ft = terrain(sim.fig_t)
-        if math.hypot(lx - ft[0], ly - ft[1]) < 70:
-            sim.info = min(1.0, sim.info + 0.15)
 
     def quit_(*_):
         stats.save()
         root.destroy()
 
     PREVIEW = {"1": "companion", "2": "meteor", "3": "bird", "4": "sit",
-               "5": "slip", "6": "tease", "8": "rock"}
+               "5": "slip", "6": "tease", "7": "ink", "8": "rock"}
 
     c.bind("<ButtonPress-1>", p_down)
     c.bind("<B1-Motion>", p_move)
@@ -133,13 +128,11 @@ def main():
         dt = min(0.05, now - last[0])
         last[0] = now
         drive, n, chaos = typing.update(dt)
-        if n:
-            stats.hit(n)
+        stats.hit(n)
         if now - saved[0] > 10:
             saved[0] = now
             stats.save()
         sim.update(dt, drive, chaos)
-        sim.info *= 0.94                        # fades unless hover keeps feeding it
         photo.paste(flat_frame())
         root.after(FPS_MS, tick)
 

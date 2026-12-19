@@ -1,2 +1,4 @@
 pillow>=10
-pynput>=1.7
+pyobjc-framework-Cocoa; sys_platform == "darwin"
+pyobjc-framework-Quartz; sys_platform == "darwin"
+pynput>=1.7; sys_platform != "darwin"
